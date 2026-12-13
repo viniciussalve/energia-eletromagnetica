@@ -253,22 +253,30 @@ test('Inputs.start configures explicit speaker channel splitting when supported'
     constructor(tracks) {this.tracks = tracks}
   }
   const node = () => ({connect(out) {return out}, disconnect() {}})
-  const splitter = {...node(), channelCount: 1, channelCountMode: 'max', channelInterpretation: 'discrete'}
+  const splitter = {
+    ...node(),
+    get channelCount() {return 2},
+    set channelCount(_) {throw new Error('InvalidStateError')},
+    get channelCountMode() {return 'explicit'},
+    set channelCountMode(_) {throw new Error('InvalidStateError')},
+    get channelInterpretation() {return 'discrete'},
+    set channelInterpretation(_) {throw new Error('InvalidStateError')}
+  }
   const inputs = new Inputs(() => {})
   inputs.init = () => {}
   inputs.context = {
     resume: async () => {},
     createAnalyser: () => ({...node(), fftSize: 4096, frequencyBinCount: 2048}),
-    createGain: () => ({...node(), gain: {value: 1}}),
+    createGain: () => ({...node(), gain: {value: 1}, channelCount: 1, channelCountMode: 'max', channelInterpretation: 'speakers'}),
     createChannelSplitter: () => splitter,
     destination: node(),
     createMediaStreamSource: () => node()
   }
 
   await inputs.start('mic')
-  assert.equal(splitter.channelCount, 2)
-  assert.equal(splitter.channelCountMode, 'explicit')
-  assert.equal(splitter.channelInterpretation, 'speakers')
+  assert.equal(inputs.active.mic.stereoBus.channelCount, 2)
+  assert.equal(inputs.active.mic.stereoBus.channelCountMode, 'explicit')
+  assert.equal(inputs.active.mic.stereoBus.channelInterpretation, 'speakers')
   assert.ok(inputs.active.mic.analyserL && inputs.active.mic.analyserR)
   inputs.stop('mic')
 

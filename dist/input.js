@@ -20,7 +20,7 @@ export class Inputs {
     this.init()
     const context=this.context
     const isBufferPreset=Boolean(file&&typeof file.createBuffer==='function')
-    let stream,element,url,node,analyser,silent,splitter,analyserL,analyserR,buffer,bufferSource,startedAt=0
+    let stream,element,url,node,analyser,silent,stereoBus,splitter,analyserL,analyserR,buffer,bufferSource,startedAt=0
     let name=file?.name||(type==='mic'?'Microfone':'Áudio do dispositivo')
     try{
       if(isBufferPreset){
@@ -51,17 +51,20 @@ export class Inputs {
       node.connect(analyser)
 
       if(typeof context.createChannelSplitter==='function'){
+        stereoBus=context.createGain()
+        stereoBus.gain.value=1
+        stereoBus.channelCount=2
+        stereoBus.channelCountMode='explicit'
+        stereoBus.channelInterpretation='speakers'
         splitter=context.createChannelSplitter(2)
-        splitter.channelCount=2
-        splitter.channelCountMode='explicit'
-        splitter.channelInterpretation='speakers'
         analyserL=context.createAnalyser()
         analyserR=context.createAnalyser()
         for(const channelAnalyser of [analyserL,analyserR]){
           channelAnalyser.fftSize=4096
           channelAnalyser.smoothingTimeConstant=.30
         }
-        node.connect(splitter)
+        node.connect(stereoBus)
+        stereoBus.connect(splitter)
         splitter.connect(analyserL,0)
         splitter.connect(analyserR,1)
       }
@@ -104,7 +107,7 @@ export class Inputs {
         await context.resume()
       }
 
-      const input={name,stream,element,node,url,analyser,silent,splitter,analyserL,analyserR,
+      const input={name,stream,element,node,url,analyser,silent,stereoBus,splitter,analyserL,analyserR,
         buffer,bufferSource,startedAt,offset:0,amp:0,meter:0,
         data:new Float32Array(analyser.fftSize),spectrum:new Float32Array(analyser.frequencyBinCount),
         dataL:analyserL?new Float32Array(analyserL.fftSize):null,
@@ -132,6 +135,7 @@ export class Inputs {
       stream?.getTracks().forEach(track=>track.stop())
       element?.pause()
       node?.disconnect()
+      stereoBus?.disconnect()
       splitter?.disconnect()
       analyser?.disconnect()
       analyserL?.disconnect()
@@ -159,6 +163,7 @@ export class Inputs {
       URL.revokeObjectURL(input.url)
     }
     input.node.disconnect()
+    input.stereoBus?.disconnect()
     input.splitter?.disconnect()
     input.analyser.disconnect()
     input.analyserL?.disconnect()
