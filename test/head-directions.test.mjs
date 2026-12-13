@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {
   bands,
   bearing,
@@ -273,3 +274,67 @@ test('Inputs.start configures explicit speaker channel splitting when supported'
   delete navigator.mediaDevices
   delete globalThis.MediaStream
 })
+
+test('teste-cabeca-idle.wav is a 48 kHz stereo calibration file matching left, front, right and ITD cues', () => {
+  const wavUrl = new URL('../dist/testes/teste-cabeca-idle.wav', import.meta.url)
+  const buf = readFileSync(wavUrl)
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+
+  assert.equal(buf.toString('ascii', 0, 4), 'RIFF')
+  assert.equal(buf.toString('ascii', 8, 12), 'WAVE')
+  assert.equal(view.getUint16(22, true), 2)
+  assert.equal(view.getUint32(24, true), 48000)
+  assert.equal(view.getUint16(34, true), 16)
+
+  const dataOffset = 44
+  const sliceStereo = (startSec, len = 4096) => {
+    const left = new Float32Array(len)
+    const right = new Float32Array(len)
+    const startFrame = Math.round(startSec * 48000)
+    let pL = 0
+    let pR = 0
+    for (let i = 0; i < len; i++) {
+      const off = dataOffset + (startFrame + i) * 4
+      const l = view.getInt16(off, true) / 32768
+      const r = view.getInt16(off + 2, true) / 32768
+      left[i] = l
+      right[i] = r
+      pL += l * l
+      pR += r * r
+    }
+    return {left, right, powerL: pL / len, powerR: pR / len}
+  }
+
+  // 0.0-2.0 s: Esquerda (ILD 3.2 kHz L-only)
+  const segLeft = sliceStereo(0.5)
+  const ildLeft = estimateILDLateral(segLeft.powerL, segLeft.powerR)
+  assert.ok(ildLeft < -0.9)
+  assert.equal(stereoBearing('device', 3, ildLeft).label, 'Esquerda')
+
+  // 2.25-4.25 s: Frente (3.6 kHz balanceado)
+  const segFront = sliceStereo(2.75)
+  const ildFront = estimateILDLateral(segFront.powerL, segFront.powerR)
+  assert.ok(Math.abs(ildFront) < 0.05)
+  assert.equal(stereoBearing('device', 3, ildFront).label, 'Frente')
+
+  // 4.5-6.5 s: Direita (ILD 3.2 kHz R-only)
+  const segRight = sliceStereo(5.0)
+  const ildRight = estimateILDLateral(segRight.powerL, segRight.powerR)
+  assert.ok(ildRight > 0.9)
+  assert.equal(stereoBearing('device', 3, ildRight).label, 'Direita')
+
+  // 11.25-13.25 s: Esquerda por ITD (400 Hz, R atrasado)
+  const segItdLeft = sliceStereo(11.75)
+  const itdLeft = estimateITDLateral(segItdLeft.left, segItdLeft.right, 48000)
+  assert.ok(itdLeft.confidence > 0.9)
+  assert.ok(itdLeft.lateral < -0.5)
+  assert.equal(stereoBearing('device', 1, itdLeft.lateral).label, 'Esquerda')
+
+  // 13.5-15.5 s: Direita por ITD (400 Hz, L atrasado)
+  const segItdRight = sliceStereo(14.0)
+  const itdRight = estimateITDLateral(segItdRight.left, segItdRight.right, 48000)
+  assert.ok(itdRight.confidence > 0.9)
+  assert.ok(itdRight.lateral > 0.5)
+  assert.equal(stereoBearing('device', 1, itdRight.lateral).label, 'Direita')
+})
+

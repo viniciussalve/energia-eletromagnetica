@@ -54,6 +54,18 @@ python3 -m http.server 8000 -d dist
 
 Depois abra `http://localhost:8000` em um navegador moderno com suporte a Web Audio API.
 
+### Arquivo de calibração estéreo (`dist/testes/teste-cabeca-idle.wav`)
+
+Para validar todas as direções da cabeça em *idle* com um clique, clique no botão **Áudio do dispositivo** (`monitor`) → **Abrir um arquivo de áudio ou vídeo** e selecione `dist/testes/teste-cabeca-idle.wav` (~15,75 s, 48 kHz, estéreo):
+
+1. `0,00 – 2,00 s` · **Esquerda (-90°)** — 3,2 kHz apenas no canal esquerdo (ILD).
+2. `2,25 – 4,25 s` · **Frente (0°)** — 3,6 kHz balanceado (2ª banda frontal / concha auricular).
+3. `4,50 – 6,50 s` · **Direita (+90°)** — 3,2 kHz apenas no canal direito (ILD).
+4. `6,75 – 8,75 s` · **Trás-direita (+145°)** — 1,0 kHz balanceado (banda traseira de Blauert).
+5. `9,00 – 11,00 s` · **Trás-esquerda (-145°)** — 140 Hz balanceado (Graves / LFN).
+6. `11,25 – 13,25 s` · **Esquerda por ITD** — 400 Hz com canal direito atrasado em ~550 µs.
+7. `13,50 – 15,50 s` · **Direita por ITD** — 400 Hz com canal esquerdo atrasado em ~550 µs.
+
 ### Testes automatizados
 
 Requer Node.js ($\ge 20$):
@@ -63,5 +75,6 @@ npm test
 ```
 
 Os testes cobrem:
-- `test/head-directions.test.mjs`: coordenadas da cabeça em *idle*, simetria bilateral, bandas de Blauert, ILD e ITD estéreo, e divisão explícita de canais.
+- `test/head-directions.test.mjs`: coordenadas da cabeça em *idle*, simetria bilateral, bandas de Blauert, ILD e ITD estéreo, divisão explícita de canais e validação de `dist/testes/teste-cabeca-idle.wav`.
 - `test/motion.test.mjs`, `test/stimuli.test.mjs`, `test/replay-audio.test.mjs`, `test/trail.test.mjs`: motor vetorial, câmera, captura, trilha e replay de áudio.
+
