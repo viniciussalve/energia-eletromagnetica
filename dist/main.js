@@ -354,11 +354,31 @@ function info(){
  btn(row,'save','Salvar percurso',saveRun).disabled=isReplay()||state.run.frames.length<2
  btn(row,'folder','Percursos salvos',()=>showPanel('folder'))
 }
+async function loadPreset(url,filename){
+ if(loading)return
+ closePanel()
+ if(isReplay())leaveReplay()
+ inputs.init()
+ loading='device';sync()
+ try{
+   const res=await fetch(url)
+   if(!res.ok)throw new Error('preset-load-failed')
+   const blob=await res.blob()
+   const file=new File([blob],filename,{type:blob.type||'audio/wav'})
+   await inputs.start('device',file)
+ }catch(error){
+   if(error.name!=='AbortError')showFailure('device')
+ }finally{
+   loading='';sync()
+ }
+}
 function device(){
  const row=el('div','row')
  const canShare=!!navigator.mediaDevices?.getDisplayMedia
  btn(row,'monitor','Compartilhar aba ou tela com áudio',()=>connect('device'),'orange').disabled=!canShare
  btn(row,'file','Abrir um arquivo de áudio ou vídeo',()=>{$('upload').click();closePanel()},'orange')
+ const preset=btn(panel,'target','Calibração estéreo (cabeça em idle)',()=>loadPreset('./testes/teste-cabeca-idle.wav','teste-cabeca-idle.wav'),'orange preset-option')
+ el('span','',preset).textContent='Calibração estéreo (cabeça em idle)'
 }
 function activity(){
  const strip=$('activity'),sound=state.run.sounds[state.focus]

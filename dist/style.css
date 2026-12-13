@@ -187,4 +187,9 @@ input[type=range]::-moz-range-thumb{background:var(--light);width:14px;height:14
 .head-bands{display:grid;gap:3px;font-size:.72rem}
 .head-bands div{display:flex;justify-content:space-between;gap:12px}
 .head-bands span:last-child{color:var(--ink);font-weight:500;text-align:right}
+#panel .preset-option{
+  width:100%;min-height:44px;height:auto;padding:6px 10px;gap:9px;border-radius:12px;
+  justify-content:flex-start;font-size:.82rem;margin-top:2px;white-space:nowrap;
+}
+#panel .preset-option svg{width:20px;height:20px}
 
