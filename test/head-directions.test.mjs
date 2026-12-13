@@ -15,6 +15,7 @@ import {
 } from '../dist/directions.js'
 import {Inputs} from '../dist/input.js'
 import {RAD} from '../dist/engine.js'
+import {createCalibrationWav} from '../dist/calibration.js'
 
 function mockInput({
   monoFreqs,
@@ -337,4 +338,52 @@ test('teste-cabeca-idle.wav is a 48 kHz stereo calibration file matching left, f
   assert.ok(itdRight.lateral > 0.5)
   assert.equal(stereoBearing('device', 1, itdRight.lateral).label, 'Direita')
 })
+
+test('createCalibrationWav generates valid in-memory 48 kHz stereo calibration WAV', () => {
+  const bytes = createCalibrationWav()
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const ascii = (off, len) => String.fromCharCode(...bytes.slice(off, off + len))
+
+  assert.equal(ascii(0, 4), 'RIFF')
+  assert.equal(ascii(8, 4), 'WAVE')
+  assert.equal(view.getUint16(22, true), 2)
+  assert.equal(view.getUint32(24, true), 48000)
+  assert.equal(view.getUint16(34, true), 16)
+
+  const sliceStereo = (startSec, len = 4096) => {
+    const left = new Float32Array(len)
+    const right = new Float32Array(len)
+    const startFrame = Math.round(startSec * 48000)
+    let pL = 0
+    let pR = 0
+    for (let i = 0; i < len; i++) {
+      const off = 44 + (startFrame + i) * 4
+      const l = view.getInt16(off, true) / 32768
+      const r = view.getInt16(off + 2, true) / 32768
+      left[i] = l
+      right[i] = r
+      pL += l * l
+      pR += r * r
+    }
+    return {left, right, powerL: pL / len, powerR: pR / len}
+  }
+
+  const segLeft = sliceStereo(0.5)
+  assert.equal(stereoBearing('device', 3, estimateILDLateral(segLeft.powerL, segLeft.powerR)).label, 'Esquerda')
+
+  const segFront = sliceStereo(2.75)
+  assert.equal(stereoBearing('device', 3, estimateILDLateral(segFront.powerL, segFront.powerR)).label, 'Frente')
+
+  const segRight = sliceStereo(5.0)
+  assert.equal(stereoBearing('device', 3, estimateILDLateral(segRight.powerL, segRight.powerR)).label, 'Direita')
+
+  const segItdLeft = sliceStereo(11.75)
+  const itdLeft = estimateITDLateral(segItdLeft.left, segItdLeft.right, 48000)
+  assert.equal(stereoBearing('device', 1, itdLeft.lateral).label, 'Esquerda')
+
+  const segItdRight = sliceStereo(14.0)
+  const itdRight = estimateITDLateral(segItdRight.left, segItdRight.right, 48000)
+  assert.equal(stereoBearing('device', 1, itdRight.lateral).label, 'Direita')
+})
+
 
