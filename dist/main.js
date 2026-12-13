@@ -9,7 +9,7 @@ import {AudioCapture} from './capture.js'
 import {ReplayAudio,sourceNamesAt} from './replay-audio.js'
 import * as archive from './storage.js'
 import {showMovie} from './movie.js'
-import {createCalibrationFile} from './calibration.js'
+import {createCalibrationPreset} from './calibration.js'
 const $=id=>document.getElementById(id),canvas=$('world'),panel=$('panel')
 const defaults={light:true,sensitivity:50,speed:50,radar:true,grid:true,waves:true,background:'gradient',micColor:null,deviceColor:null}
 const opts={...defaults}
@@ -360,7 +360,7 @@ function device(){
  const canShare=!!navigator.mediaDevices?.getDisplayMedia
  btn(row,'monitor','Compartilhar aba ou tela com áudio',()=>connect('device'),'orange').disabled=!canShare
  btn(row,'file','Abrir um arquivo de áudio ou vídeo',()=>{$('upload').click();closePanel()},'orange')
- const preset=btn(panel,'target','Calibração estéreo (cabeça em idle)',()=>connect('device',createCalibrationFile()),'orange preset-option')
+ const preset=btn(panel,'target','Calibração estéreo (cabeça em idle)',()=>connect('device',createCalibrationPreset()),'orange preset-option')
  el('span','',preset).textContent='Calibração estéreo (cabeça em idle)'
 }
 function activity(){

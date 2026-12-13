@@ -15,7 +15,7 @@ import {
 } from '../dist/directions.js'
 import {Inputs} from '../dist/input.js'
 import {RAD} from '../dist/engine.js'
-import {createCalibrationWav} from '../dist/calibration.js'
+import {createCalibrationWav,createCalibrationPreset} from '../dist/calibration.js'
 
 function mockInput({
   monoFreqs,
@@ -385,5 +385,70 @@ test('createCalibrationWav generates valid in-memory 48 kHz stereo calibration W
   const itdRight = estimateITDLateral(segItdRight.left, segItdRight.right, 48000)
   assert.equal(stereoBearing('device', 1, itdRight.lateral).label, 'Direita')
 })
+
+test('Inputs supports AudioBuffer presets with start, pause, resume and stop', async () => {
+  const node = () => ({connect(out) {return out}, disconnect() {}})
+  const sources = []
+  let now = 1.0
+  const changes = []
+  const inputs = new Inputs((kind, on) => changes.push([kind, on]))
+  inputs.init = () => {}
+  inputs.context = {
+    sampleRate: 48000,
+    get currentTime() {return now},
+    resume: async () => {},
+    createAnalyser: () => ({...node(), fftSize: 4096, frequencyBinCount: 2048}),
+    createGain: () => ({...node(), gain: {value: 1}}),
+    createChannelSplitter: () => ({...node(), channelCount: 1, channelCountMode: 'max', channelInterpretation: 'discrete'}),
+    createBuffer: (channels, length, sampleRate) => ({
+      numberOfChannels: channels,
+      length,
+      sampleRate,
+      duration: length / sampleRate,
+      channelsData: Array.from({length: channels}, () => new Float32Array(length)),
+      copyToChannel(src, ch) {this.channelsData[ch].set(src)}
+    }),
+    createBufferSource: () => {
+      const src = {
+        ...node(),
+        buffer: null,
+        startedAt: null,
+        stopped: false,
+        onended: null,
+        start(when = 0, offset = 0) {
+          this.startedAt = {when, offset}
+        },
+        stop() {
+          this.stopped = true
+        }
+      }
+      sources.push(src)
+      return src
+    },
+    destination: node()
+  }
+
+  const preset = createCalibrationPreset()
+  await inputs.start('device', preset)
+  assert.equal(inputs.count, 1)
+  assert.equal(sources.length, 1)
+  assert.deepEqual(sources[0].startedAt, {when: 0, offset: 0})
+  assert.equal(sources[0].buffer.numberOfChannels, 2)
+
+  now = 3.5
+  inputs.pause(true)
+  assert.equal(sources[0].stopped, true)
+  assert.equal(inputs.active.device.offset, 2.5)
+
+  inputs.pause(false)
+  assert.equal(sources.length, 2)
+  assert.deepEqual(sources[1].startedAt, {when: 0, offset: 2.5})
+
+  inputs.stop('device')
+  assert.equal(sources[1].stopped, true)
+  assert.equal(inputs.count, 0)
+  assert.deepEqual(changes, [['device', true], ['device', false]])
+})
+
 
 

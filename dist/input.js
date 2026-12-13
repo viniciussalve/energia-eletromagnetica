@@ -19,10 +19,15 @@ export class Inputs {
   async start(type,file){
     this.init()
     const context=this.context
-    let stream,element,url,node,analyser,silent,splitter,analyserL,analyserR
+    const isBufferPreset=Boolean(file&&typeof file.createBuffer==='function')
+    let stream,element,url,node,analyser,silent,splitter,analyserL,analyserR,buffer,bufferSource,startedAt=0
     let name=file?.name||(type==='mic'?'Microfone':'Áudio do dispositivo')
     try{
-      if(file){
+      if(isBufferPreset){
+        node=context.createGain()
+        node.gain.value=1
+        buffer=file.createBuffer(context)
+      }else if(file){
         element=new Audio()
         element.playsInline=true
         element.src=url=URL.createObjectURL(file)
@@ -61,7 +66,22 @@ export class Inputs {
         splitter.connect(analyserR,1)
       }
 
-      if(element){
+      if(isBufferPreset){
+        analyser.connect(context.destination)
+        if(analyserL&&analyserR){
+          silent=context.createGain()
+          silent.gain.value=0
+          analyserL.connect(silent)
+          analyserR.connect(silent)
+          silent.connect(context.destination)
+        }
+        await context.resume()
+        bufferSource=context.createBufferSource()
+        bufferSource.buffer=buffer
+        bufferSource.connect(node)
+        startedAt=context.currentTime||0
+        bufferSource.start(0)
+      }else if(element){
         analyser.connect(context.destination)
         if(analyserL&&analyserR){
           silent=context.createGain()
@@ -71,6 +91,7 @@ export class Inputs {
           silent.connect(context.destination)
         }
         await element.play()
+        await context.resume()
       }else{
         // Pull analysis through the audio graph without monitoring the input.
         silent=context.createGain()
@@ -80,9 +101,11 @@ export class Inputs {
           analyserL.connect(silent)
           analyserR.connect(silent)
         }
+        await context.resume()
       }
-      await context.resume()
-      const input={name,stream,element,node,url,analyser,silent,splitter,analyserL,analyserR,amp:0,meter:0,
+
+      const input={name,stream,element,node,url,analyser,silent,splitter,analyserL,analyserR,
+        buffer,bufferSource,startedAt,offset:0,amp:0,meter:0,
         data:new Float32Array(analyser.fftSize),spectrum:new Float32Array(analyser.frequencyBinCount),
         dataL:analyserL?new Float32Array(analyserL.fftSize):null,
         dataR:analyserR?new Float32Array(analyserR.fftSize):null,
@@ -93,8 +116,19 @@ export class Inputs {
       const ended=()=>{if(this.active[type]===input)this.stop(type)}
       stream?.getTracks().forEach(track=>track.onended=ended)
       if(element)element.onended=ended
+      if(bufferSource){
+        const startedSource=bufferSource
+        startedSource.onended=()=>{
+          if(this.active[type]===input&&input.bufferSource===startedSource&&!this.paused)this.stop(type)
+        }
+      }
       this.change(type,true)
     }catch(error){
+      if(bufferSource){
+        bufferSource.onended=null
+        try{bufferSource.stop()}catch{}
+        bufferSource.disconnect()
+      }
       stream?.getTracks().forEach(track=>track.stop())
       element?.pause()
       node?.disconnect()
@@ -112,6 +146,12 @@ export class Inputs {
     const input=this.active[type]
     if(!input)return
     delete this.active[type]
+    if(input.bufferSource){
+      input.bufferSource.onended=null
+      try{input.bufferSource.stop()}catch{}
+      input.bufferSource.disconnect()
+      input.bufferSource=null
+    }
     input.stream?.getTracks().forEach(track=>{track.onended=null;track.stop()})
     if(input.element){
       input.element.onended=null
@@ -134,6 +174,27 @@ export class Inputs {
       if(input.element){
         if(paused)input.element.pause()
         else input.element.play().catch(()=>{if(this.active[source]===input)this.stop(source)})
+      }
+      if(input.buffer){
+        const now=this.context?.currentTime||0
+        if(paused&&input.bufferSource){
+          input.offset=Math.min(input.buffer.duration,input.offset+Math.max(0,now-input.startedAt))
+          input.bufferSource.onended=null
+          try{input.bufferSource.stop()}catch{}
+          input.bufferSource.disconnect()
+          input.bufferSource=null
+        }else if(!paused&&!input.bufferSource){
+          if(input.offset>=input.buffer.duration){this.stop(source);continue}
+          const src=this.context.createBufferSource()
+          src.buffer=input.buffer
+          src.connect(input.node)
+          src.onended=()=>{
+            if(this.active[source]===input&&input.bufferSource===src&&!this.paused)this.stop(source)
+          }
+          input.bufferSource=src
+          input.startedAt=now
+          src.start(0,input.offset)
+        }
       }
       if(paused){input.amp=0;input.meter=0}
     }
