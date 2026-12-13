@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR" class="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#f7f6f2">
+<title>Vetor Sonoro</title>
+<link rel="icon" type="image/svg+xml" href="./sound.svg">
+<link rel="preload" href="./vendor/InterVariable-4.1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main id="stage">
+  <canvas id="world" role="img" aria-label="Mapa de forças sonoras"></canvas>
+  <div id="status" role="status" class="sr-only"></div>
+  <div id="ui">
+    <section class="group sources" aria-label="Entradas de áudio">
+      <button id="mic" class="mint" aria-label="Ativar microfone" aria-pressed="false"><span data-i="mic"></span><span class="meter" aria-hidden="true"></span></button>
+      <span id="recordDot" aria-label="Gravando áudio" role="img" hidden></span>
+      <span class="line"></span>
+      <button id="device" class="orange" aria-label="Áudio do dispositivo" aria-expanded="false"><span data-i="monitor"></span><span class="meter" aria-hidden="true"></span></button>
+    </section>
+    <section class="group options" aria-label="Preferências">
+      <button id="settings" data-i="settings" aria-label="Ajustes" aria-expanded="false"></button>
+      <button id="theme" data-i="sun" aria-label="Tema claro"></button>
+      <button id="info" data-i="info" aria-label="Guia visual" aria-expanded="false"></button>
+    </section>
+    <div id="deck">
+      <div id="replaySource" class="group replay-source" hidden>
+        <button id="replayMute" data-i="speaker" aria-label="Silenciar áudio"></button>
+        <span id="replayNames"></span>
+      </div>
+      <div id="scrubber" class="group" hidden>
+        <button id="exitReplay" data-i="close" aria-label="Sair da reprodução"></button>
+        <div class="timeline"><canvas id="activity" width="600" height="84" hidden></canvas>
+          <input id="seek" type="range" aria-label="Percorrer gravação" min="0" max="1000" step=".1">
+        </div>
+        <button id="rate" data-i="speed" aria-label="Velocidade da reprodução" aria-expanded="false"></button>
+      </div>
+      <section class="group transport" aria-label="Controles">
+        <button id="restart" data-i="reset" aria-label="Reiniciar percurso"></button>
+        <button id="center" data-i="center" aria-label="Centralizar e seguir a bolinha"></button>
+        <button id="play" data-i="play" aria-label="Iniciar demonstração"></button>
+        <button id="save" data-i="save" aria-label="Salvar percurso"></button>
+        <button id="folder" data-i="folder" aria-label="Percursos salvos" aria-expanded="false"></button>
+      </section>
+    </div>
+    <svg id="compass" viewBox="0 0 84 84" role="img" aria-labelledby="compass-title compass-desc">
+      <title id="compass-title">Bússola da cabeça em idle</title>
+      <desc id="compass-desc">Referência fixa da cabeça em idle (olhando para frente sem inclinação ou rotação). Frente acima (0°), direita (+90°), trás (180°) e esquerda (-90°).</desc>
+      <circle class="compass-face" cx="42" cy="42" r="40.5"/>
+      <circle class="compass-ring" cx="42" cy="42" r="20.5"/>
+      <path class="compass-ticks" d="M42 20.5v5m0 33v5M20.5 42h5m33 0h5M27 27l2.5 2.5m25 25 2.5 2.5m0-30-2.5 2.5m-25 25-2.5 2.5"/>
+      <path class="compass-nose" d="m42 29 3.6 5.2h-7.2Z"/>
+      <path class="compass-ears" d="M31.5 39a2.8 4.4 0 0 0 0 8m21-8a2.8 4.4 0 0 1 0 8"/>
+      <circle class="compass-head" cx="42" cy="43" r="10.2"/>
+      <g class="compass-letters" text-anchor="middle">
+        <text class="compass-front" x="42" y="16.5">F</text>
+        <text x="72" y="46">D</text>
+        <text x="42" y="75">T</text>
+        <text x="12" y="46">E</text>
+      </g>
+    </svg>
+    <button id="chart" class="group single" data-i="chart" aria-label="Influência acumulada" aria-expanded="false"></button>
+    <button id="expand" class="group single" data-i="expand" aria-label="Tela cheia"></button>
+    <section id="panel" hidden></section>
+  </div>
+  <div id="flash" hidden></div>
+  <audio id="replayAudio" preload="auto" hidden></audio>
+  <div id="cinema" hidden>
+    <video id="video" playsinline></video>
+    <div class="group" id="movieDeck">
+      <button id="closeMovie" aria-label="Fechar vídeo" data-i="close"></button>
+      <button id="toggleMovie" aria-label="Reproduzir vídeo" data-i="play"></button>
+      <button id="movieMute" data-i="speaker" aria-label="Silenciar vídeo" hidden></button>
+      <input type="range" id="seekMovie" min="0" max="1000" step="1" aria-label="Posição no vídeo">
+      <a id="downloadMovie" download aria-label="Baixar vídeo" data-i="download"></a>
+    </div>
+    <div id="progress"><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="28" pathLength="100"/></svg><span data-i="movie"></span></div>
+  </div>
+  <input hidden id="upload" type="file" accept="audio/*,video/*,.m4a,.ogg,.opus,.wav,.mp3,.mp4,.webm">
+</main>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

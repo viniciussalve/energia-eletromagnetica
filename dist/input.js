@@ -1,0 +1,202 @@
+import {clamp} from './engine.js'
+import {bands,bearing,bandEnergy,estimateITDLateral,estimateILDLateral,duplexLateral,stereoBearing} from './directions.js'
+import {envelope} from './waves.js'
+
+export class Inputs {
+  constructor(change){
+    this.active={}
+    this.change=change
+  }
+
+  get count(){return Object.keys(this.active).length}
+
+  init(){
+    const Context=window.AudioContext||window.webkitAudioContext
+    if(!this.context)this.context=new Context()
+    this.context.resume().catch(()=>{})
+  }
+
+  async start(type,file){
+    this.init()
+    const context=this.context
+    let stream,element,url,node,analyser,silent,splitter,analyserL,analyserR
+    let name=file?.name||(type==='mic'?'Microfone':'Áudio do dispositivo')
+    try{
+      if(file){
+        element=new Audio()
+        element.playsInline=true
+        element.src=url=URL.createObjectURL(file)
+        node=context.createMediaElementSource(element)
+      }else{
+        stream=type==='mic'
+          ? await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,autoGainControl:false,noiseSuppression:false,channelCount:{ideal:2}},video:false})
+          : await navigator.mediaDevices.getDisplayMedia({video:true,audio:true,systemAudio:'include',preferCurrentTab:false})
+        const surface=stream.getVideoTracks()[0]?.getSettings?.().displaySurface
+        if(surface==='browser')name='Aba compartilhada'
+        else if(surface==='window')name='Janela compartilhada'
+        else if(surface==='monitor')name='Tela compartilhada'
+        for(const track of stream.getVideoTracks())track.enabled=false
+        if(!stream.getAudioTracks().length)throw new Error('audio-required')
+        node=context.createMediaStreamSource(new MediaStream(stream.getAudioTracks()))
+      }
+
+      analyser=context.createAnalyser()
+      analyser.fftSize=4096
+      analyser.smoothingTimeConstant=.30
+      node.connect(analyser)
+
+      if(typeof context.createChannelSplitter==='function'){
+        splitter=context.createChannelSplitter(2)
+        splitter.channelCount=2
+        splitter.channelCountMode='explicit'
+        splitter.channelInterpretation='speakers'
+        analyserL=context.createAnalyser()
+        analyserR=context.createAnalyser()
+        for(const channelAnalyser of [analyserL,analyserR]){
+          channelAnalyser.fftSize=4096
+          channelAnalyser.smoothingTimeConstant=.30
+        }
+        node.connect(splitter)
+        splitter.connect(analyserL,0)
+        splitter.connect(analyserR,1)
+      }
+
+      if(element){
+        analyser.connect(context.destination)
+        if(analyserL&&analyserR){
+          silent=context.createGain()
+          silent.gain.value=0
+          analyserL.connect(silent)
+          analyserR.connect(silent)
+          silent.connect(context.destination)
+        }
+        await element.play()
+      }else{
+        // Pull analysis through the audio graph without monitoring the input.
+        silent=context.createGain()
+        silent.gain.value=0
+        analyser.connect(silent).connect(context.destination)
+        if(analyserL&&analyserR){
+          analyserL.connect(silent)
+          analyserR.connect(silent)
+        }
+      }
+      await context.resume()
+      const input={name,stream,element,node,url,analyser,silent,splitter,analyserL,analyserR,amp:0,meter:0,
+        data:new Float32Array(analyser.fftSize),spectrum:new Float32Array(analyser.frequencyBinCount),
+        dataL:analyserL?new Float32Array(analyserL.fftSize):null,
+        dataR:analyserR?new Float32Array(analyserR.fftSize):null,
+        specL:analyserL?new Float32Array(analyserL.frequencyBinCount):null,
+        specR:analyserR?new Float32Array(analyserR.frequencyBinCount):null}
+      this.stop(type,false)
+      this.active[type]=input
+      const ended=()=>{if(this.active[type]===input)this.stop(type)}
+      stream?.getTracks().forEach(track=>track.onended=ended)
+      if(element)element.onended=ended
+      this.change(type,true)
+    }catch(error){
+      stream?.getTracks().forEach(track=>track.stop())
+      element?.pause()
+      node?.disconnect()
+      splitter?.disconnect()
+      analyser?.disconnect()
+      analyserL?.disconnect()
+      analyserR?.disconnect()
+      silent?.disconnect()
+      if(url)URL.revokeObjectURL(url)
+      throw error
+    }
+  }
+
+  stop(type,notify=true){
+    const input=this.active[type]
+    if(!input)return
+    delete this.active[type]
+    input.stream?.getTracks().forEach(track=>{track.onended=null;track.stop()})
+    if(input.element){
+      input.element.onended=null
+      input.element.pause()
+      URL.revokeObjectURL(input.url)
+    }
+    input.node.disconnect()
+    input.splitter?.disconnect()
+    input.analyser.disconnect()
+    input.analyserL?.disconnect()
+    input.analyserR?.disconnect()
+    input.silent?.disconnect()
+    if(notify)this.change(type,false)
+  }
+
+  pause(paused){
+    this.paused=paused
+    for(const [source,input] of Object.entries(this.active)){
+      input.stream?.getAudioTracks().forEach(track=>track.enabled=!paused)
+      if(input.element){
+        if(paused)input.element.pause()
+        else input.element.play().catch(()=>{if(this.active[source]===input)this.stop(source)})
+      }
+      if(paused){input.amp=0;input.meter=0}
+    }
+    if(!paused)this.context?.resume().catch(()=>{})
+  }
+
+  sample(sensitivity){
+    if(this.paused)return []
+    const gain=10**((sensitivity-50)/40)
+    const values=[]
+    for(const [source,input] of Object.entries(this.active)){
+      input.analyser.getFloatTimeDomainData(input.data)
+      let power=0
+      for(const value of input.data)power+=value*value
+      const rms=Math.sqrt(power/input.data.length)
+      input.meter=envelope(input.data,gain)
+      input.amp=Math.sqrt(clamp((rms*gain-.002)*7.5))
+      if(input.amp<=.025)continue
+      input.analyser.getFloatFrequencyData(input.spectrum)
+      const rate=this.context.sampleRate
+      const powers=bandEnergy(input.spectrum,rate)
+      const total=powers.reduce((sum,value)=>sum+value,0)
+      if(!total)continue
+
+      let powersL=null,powersR=null,itd=null
+      if(input.analyserL&&input.analyserR&&input.dataL&&input.dataR&&input.specL&&input.specR){
+        input.analyserL.getFloatTimeDomainData(input.dataL)
+        input.analyserR.getFloatTimeDomainData(input.dataR)
+        let diffPower=0,sumPower=0
+        for(let k=0;k<input.dataL.length;k++){
+          const l=input.dataL[k],r=input.dataR[k],d=l-r
+          diffPower+=d*d
+          sumPower+=l*l+r*r
+        }
+        if(sumPower>1e-10&&diffPower/sumPower>1e-4){
+          input.analyserL.getFloatFrequencyData(input.specL)
+          input.analyserR.getFloatFrequencyData(input.specR)
+          powersL=bandEnergy(input.specL,rate)
+          powersR=bandEnergy(input.specR,rate)
+          itd=estimateITDLateral(input.dataL,input.dataR,rate)
+        }
+      }
+
+      for(let i=0;i<bands.length;i++){
+        const share=powers[i]/total
+        if(share<.036)continue
+        const v=input.amp*share**.67
+        if(v<=.026)continue
+        if(powersL&&powersR){
+          const ild=estimateILDLateral(powersL[i],powersR[i])
+          const lat=duplexLateral(i,ild,itd.lateral,itd.confidence)
+          const res=stereoBearing(source,i,lat)
+          values.push({
+            source,
+            name:res.isStereoLateral?bands[i].name+' · '+res.label:bands[i].name,
+            angle:res.angle,
+            v
+          })
+        }else{
+          values.push({source,name:bands[i].name,angle:bearing(source,i),v})
+        }
+      }
+    }
+    return values
+  }
+}

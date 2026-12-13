@@ -1,0 +1,275 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  bands,
+  bearing,
+  headToCanvas,
+  canvasToHead,
+  headDirectionLabel,
+  formatHeadAzimuth,
+  estimateITDLateral,
+  estimateILDLateral,
+  duplexLateral,
+  stereoBearing
+} from '../dist/directions.js'
+import {Inputs} from '../dist/input.js'
+import {RAD} from '../dist/engine.js'
+
+function mockInput({
+  monoFreqs,
+  rmsMono = 0.08,
+  leftFreqs = null,
+  rightFreqs = null,
+  dataL = null,
+  dataR = null,
+  source = 'device',
+  rate = 48000
+}) {
+  const input = new Inputs(() => {})
+  const binWidth = rate / 4096
+  input.context = {sampleRate: rate}
+
+  const fillSpec = (spectrum, freqs) => {
+    spectrum.fill(-Infinity)
+    for (const [hz, db] of freqs) spectrum[Math.round(hz / binWidth)] = db
+  }
+
+  const entry = {
+    amp: 0,
+    meter: 0,
+    data: new Float32Array(4096),
+    spectrum: new Float32Array(2048),
+    analyser: {
+      getFloatTimeDomainData(samples) {
+        samples.fill(rmsMono)
+      },
+      getFloatFrequencyData(spectrum) {
+        fillSpec(spectrum, monoFreqs)
+      }
+    }
+  }
+
+  if (leftFreqs && rightFreqs && dataL && dataR) {
+    entry.dataL = new Float32Array(4096)
+    entry.dataR = new Float32Array(4096)
+    entry.specL = new Float32Array(2048)
+    entry.specR = new Float32Array(2048)
+    entry.analyserL = {
+      getFloatTimeDomainData(samples) {
+        samples.set(dataL)
+      },
+      getFloatFrequencyData(spectrum) {
+        fillSpec(spectrum, leftFreqs)
+      }
+    }
+    entry.analyserR = {
+      getFloatTimeDomainData(samples) {
+        samples.set(dataR)
+      },
+      getFloatFrequencyData(spectrum) {
+        fillSpec(spectrum, rightFreqs)
+      }
+    }
+  }
+
+  input.active[source] = entry
+  return input
+}
+
+test('headToCanvas, canvasToHead and headDirectionLabel preserve idle head reference', () => {
+  assert.equal(headToCanvas(0), -90)
+  assert.equal(headToCanvas(90), 0)
+  assert.equal(headToCanvas(180), 90)
+  assert.equal(headToCanvas(-90), 180)
+  assert.equal(headToCanvas(45), -45)
+  assert.equal(headToCanvas(-45), -135)
+  assert.equal(headToCanvas(135), 45)
+  assert.equal(headToCanvas(-135), 135)
+
+  assert.equal(canvasToHead(-90), 0)
+  assert.equal(canvasToHead(0), 90)
+  assert.equal(canvasToHead(90), 180)
+  assert.equal(canvasToHead(180), -90)
+  assert.equal(canvasToHead(-180), -90)
+
+  assert.equal(headDirectionLabel(0), 'Frente')
+  assert.equal(headDirectionLabel(45), 'Frente-direita')
+  assert.equal(headDirectionLabel(90), 'Direita')
+  assert.equal(headDirectionLabel(135), 'Trás-direita')
+  assert.equal(headDirectionLabel(180), 'Trás')
+  assert.equal(headDirectionLabel(-135), 'Trás-esquerda')
+  assert.equal(headDirectionLabel(-90), 'Esquerda')
+  assert.equal(headDirectionLabel(-45), 'Frente-esquerda')
+
+  assert.equal(formatHeadAzimuth(-90), 'Frente (0°)')
+  assert.equal(formatHeadAzimuth(0), 'Direita (+90°)')
+  assert.equal(formatHeadAzimuth(90), 'Trás (180°)')
+  assert.equal(formatHeadAzimuth(180), 'Esquerda (-90°)')
+})
+
+test('uniform 5-band mono spectrum is bilaterally symmetric and pulls forward in idle', () => {
+  let dx = 0
+  let dy = 0
+  for (const band of bands) {
+    const theta = headToCanvas(band.headAzimuth) * RAD
+    dx += Math.cos(theta)
+    dy += Math.sin(theta)
+  }
+  assert.ok(Math.abs(dx) < 1e-10)
+  assert.ok(dy < 0)
+
+  let pairDx = 0
+  let pairDy = 0
+  for (let i = 0; i < bands.length; i++) {
+    for (const source of ['mic', 'device']) {
+      const theta = bearing(source, i) * RAD
+      pairDx += Math.cos(theta)
+      pairDy += Math.sin(theta)
+    }
+  }
+  assert.ok(Math.abs(pairDx) < 1e-10)
+  assert.ok(pairDy < 0)
+})
+
+test('frequency bands match Blauert directional bands and pinna cues relative to idle head', () => {
+  const sampleOne = (hz, source = 'mic') => mockInput({monoFreqs: [[hz, -20]], source}).sample(50)[0]
+
+  const midHigh = sampleOne(3600)
+  assert.equal(midHigh.name, 'Médios agudos')
+  assert.ok(Math.abs(canvasToHead(midHigh.angle)) < 15)
+
+  const lowMid = sampleOne(400)
+  assert.equal(lowMid.name, 'Graves médios')
+  assert.ok(Math.abs(canvasToHead(lowMid.angle)) < 90)
+
+  const mid = sampleOne(1000)
+  assert.equal(mid.name, 'Médios')
+  assert.ok(Math.abs(canvasToHead(mid.angle)) > 90)
+
+  const low = sampleOne(140)
+  assert.equal(low.name, 'Graves')
+  assert.ok(Math.abs(canvasToHead(low.angle)) > 90)
+
+  const high = sampleOne(8000)
+  assert.equal(high.name, 'Agudos')
+  assert.ok(Math.abs(canvasToHead(high.angle)) < 90)
+})
+
+test('stereo ILD in Inputs.sample maps left-only and right-only signals while mono falls back cleanly', () => {
+  const ones = new Float32Array(4096).fill(0.08)
+  const zeros = new Float32Array(4096)
+
+  const leftOnly = mockInput({
+    monoFreqs: [[3600, -20]],
+    leftFreqs: [[3600, -20]],
+    rightFreqs: [],
+    dataL: ones,
+    dataR: zeros
+  }).sample(50)[0]
+  assert.equal(leftOnly.name, 'Médios agudos · Esquerda')
+  assert.ok(Math.cos(leftOnly.angle * RAD) < -0.9)
+  assert.ok(Math.abs(canvasToHead(leftOnly.angle) + 90) < 10)
+
+  const rightOnly = mockInput({
+    monoFreqs: [[3600, -20]],
+    leftFreqs: [],
+    rightFreqs: [[3600, -20]],
+    dataL: zeros,
+    dataR: ones
+  }).sample(50)[0]
+  assert.equal(rightOnly.name, 'Médios agudos · Direita')
+  assert.ok(Math.cos(rightOnly.angle * RAD) > 0.9)
+  assert.ok(Math.abs(canvasToHead(rightOnly.angle) - 90) < 10)
+
+  const monoSameLR = mockInput({
+    monoFreqs: [[3600, -20]],
+    leftFreqs: [[3600, -20]],
+    rightFreqs: [[3600, -20]],
+    dataL: ones,
+    dataR: ones
+  }).sample(50)[0]
+  const pureMono = mockInput({monoFreqs: [[3600, -20]]}).sample(50)[0]
+  assert.equal(monoSameLR.name, 'Médios agudos')
+  assert.equal(monoSameLR.angle, pureMono.angle)
+})
+
+test('stereo ITD estimates left, center, and right arrival differences accurately', () => {
+  const rate = 48000
+  const n = 4096
+  const delaySamples = Math.round(0.00045 * rate) // 450 µs
+
+  const makeBurst = shiftSamples => {
+    const buf = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const t = (i - shiftSamples) / rate
+      const env = Math.exp(-(((i - shiftSamples) - 1024) ** 2) / (2 * 180 ** 2))
+      buf[i] = env * (Math.sin(2 * Math.PI * 400 * t) + 0.5 * Math.sin(2 * Math.PI * 730 * t))
+    }
+    return buf
+  }
+
+  const base = makeBurst(0)
+  const delayed = makeBurst(delaySamples)
+
+  // Left ear receives sound first (right ear delayed by 450 µs) -> Left hemisphere (-)
+  const itdLeft = estimateITDLateral(base, delayed, rate)
+  assert.ok(itdLeft.confidence > 0.9)
+  assert.ok(itdLeft.lateral < -0.5)
+  const latLeft = duplexLateral(1, estimateILDLateral(1, 1), itdLeft.lateral, itdLeft.confidence)
+  assert.ok(latLeft < -0.35)
+  assert.ok(stereoBearing('mic', 1, latLeft).headAzimuth < -22.5)
+  const latLeftFull = duplexLateral(1, estimateILDLateral(1, 0.02), itdLeft.lateral, itdLeft.confidence)
+  assert.equal(stereoBearing('mic', 1, latLeftFull).label, 'Esquerda')
+
+  // Right ear receives sound first (left ear delayed by 450 µs) -> Right hemisphere (+)
+  const itdRight = estimateITDLateral(delayed, base, rate)
+  assert.ok(itdRight.confidence > 0.9)
+  assert.ok(itdRight.lateral > 0.5)
+  const latRight = duplexLateral(1, estimateILDLateral(1, 1), itdRight.lateral, itdRight.confidence)
+  assert.ok(latRight > 0.35)
+  assert.ok(stereoBearing('mic', 1, latRight).headAzimuth > 22.5)
+  const latRightFull = duplexLateral(1, estimateILDLateral(0.02, 1), itdRight.lateral, itdRight.confidence)
+  assert.equal(stereoBearing('mic', 1, latRightFull).label, 'Direita')
+
+  // Zero delay -> Center
+  const itdCenter = estimateITDLateral(base, base, rate)
+  assert.ok(Math.abs(itdCenter.lateral) < 0.05)
+})
+
+test('Inputs.start configures explicit speaker channel splitting when supported', async () => {
+  const track = () => ({enabled: true, stopped: false, stop() {this.stopped = true}})
+  const mic = track()
+  const mediaDevices = {
+    getUserMedia: async () => ({
+      getTracks: () => [mic],
+      getVideoTracks: () => [],
+      getAudioTracks: () => [mic]
+    })
+  }
+  Object.defineProperty(navigator, 'mediaDevices', {value: mediaDevices, configurable: true})
+  globalThis.MediaStream = class {
+    constructor(tracks) {this.tracks = tracks}
+  }
+  const node = () => ({connect(out) {return out}, disconnect() {}})
+  const splitter = {...node(), channelCount: 1, channelCountMode: 'max', channelInterpretation: 'discrete'}
+  const inputs = new Inputs(() => {})
+  inputs.init = () => {}
+  inputs.context = {
+    resume: async () => {},
+    createAnalyser: () => ({...node(), fftSize: 4096, frequencyBinCount: 2048}),
+    createGain: () => ({...node(), gain: {value: 1}}),
+    createChannelSplitter: () => splitter,
+    destination: node(),
+    createMediaStreamSource: () => node()
+  }
+
+  await inputs.start('mic')
+  assert.equal(splitter.channelCount, 2)
+  assert.equal(splitter.channelCountMode, 'explicit')
+  assert.equal(splitter.channelInterpretation, 'speakers')
+  assert.ok(inputs.active.mic.analyserL && inputs.active.mic.analyserR)
+  inputs.stop('mic')
+
+  delete navigator.mediaDevices
+  delete globalThis.MediaStream
+})
